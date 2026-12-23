@@ -1,26 +1,137 @@
-# roots
+# Mercalli Labs: ledger roots
 
-Published evidence for the Mercalli Labs ledger: the public signing keys of each
-observer host, and later the daily Merkle roots and their external timestamps.
-This repository's git history is part of the evidence. Force pushes and branch
-deletion are blocked, and every commit is signed.
+Mercalli Labs keeps an independent, tamper-evident record of how the internet's
+key services behave. Each of our ledger hosts keeps its own hash-chained
+ledger. This repository holds what each host publishes about its ledger once a
+day: a signed statement of a Merkle root over that day's records, with two
+independent timestamps.
 
-## Signing keys
+The hosts write these files themselves. A file here is never changed after it
+is published, with one exception: an OpenTimestamps proof (`.ots`) starts as
+pending and is replaced once by the confirmed version after a Bitcoin block
+includes it.
 
-Each host keeps its own chain and signs a checkpoint of it every minute with an
-Ed25519 key. These are the public keys, published on 2026-12-17 before either host
-recorded anything.
+A second copy of every file is kept at another provider, at the same paths:
 
-| Host | Chain | Country | Provider | Ed25519 public key (hex) | SHA-256 fingerprint |
-|---|---|---|---|---|---|
-| host-a | host-a | US | DigitalOcean | `c802e1012614ca0b57ad248c3b118177b2de02922ab88427a46da169085ebe03` | `19b938b59a88a62ae6b5210a198ffa9685e7a93d22dca28fc8fc8ece192d73c8` |
-| host-b | host-b | FR | Scaleway | `8e37e4a6f1dc60c589b48e32c8781ad4dee6d12ac7e8c7e0b48bee841971712f` | `9d5001a5e16aa62d75c2c9472b0c08938a01256b154cff19120450c4667bce3f` |
+    https://mercallilabs-roots.s3.ca-east-006.backblazeb2.com/<path>
 
-The fingerprint is the SHA-256 of the 32 raw key bytes. The site shows the same
-keys on its ledger page. If a key here and a key there ever differ, trust this
-repository's dated history and treat the difference as a problem to explain.
+This repository's git history is part of the evidence. Force pushes and
+branch deletion are blocked, and every commit is signed.
 
-## Reading this repository
+## Layout
 
-Daily roots will appear at `<chain_id>/YYYY/MM/DD.json`, with OpenTimestamps and
-RFC 3161 proofs beside them. The verifier is the open mercalli-node project.
+| Path | What it is |
+| --- | --- |
+| `<chain_id>/YYYY/MM/DD.json` | The daily statement for that UTC day |
+| `<chain_id>/YYYY/MM/DD.ots` | OpenTimestamps proof of `DD.json`, anchored in Bitcoin |
+| `<chain_id>/YYYY/MM/DD.tsr` | RFC 3161 time-stamp token for `DD.json` |
+| `<chain_id>/YYYY/MM/DD-snap-HHMMSS.json` | An extra statement made during the day, for example when a major incident starts, with its own `.ots` and `.tsr` |
+| `freetsa-root-ca.crt` | Root certificate of the time-stamp authority |
+
+Both timestamps are over the SHA-256 of the statement file exactly as
+published, so standard tools work on the files directly.
+
+## Host keys
+
+Each host signs with its own Ed25519 key. These keys were first published
+here on 2026-12-17:
+
+| Chain | Ed25519 public key |
+| --- | --- |
+| `host-a` | `c802e1012614ca0b57ad248c3b118177b2de02922ab88427a46da169085ebe03` |
+| `host-b` | `8e37e4a6f1dc60c589b48e32c8781ad4dee6d12ac7e8c7e0b48bee841971712f` |
+
+A statement's `key_fingerprint` is the SHA-256 of the 32-byte public key.
+
+## Checking a statement with standard tools
+
+```sh
+# OpenTimestamps (https://github.com/opentimestamps/opentimestamps-client)
+ots verify -f host-a/2026/12/21.json host-a/2026/12/21.ots
+
+# RFC 3161
+openssl ts -verify -data host-a/2026/12/21.json -in host-a/2026/12/21.tsr \
+  -CAfile freetsa-root-ca.crt
+```
+
+The time-stamp authority is [FreeTSA](https://freetsa.org). Its root
+certificate here has SHA-256 fingerprint
+`A6:37:9E:7C:EC:C0:5F:AA:3C:BF:07:60:13:D7:45:E3:27:BB:BA:A3:8C:0B:9A:F2:24:69:D4:70:1D:18:AA:BC`
+and is valid until 2041.
+
+## Checking one record
+
+[`verify_record.py`](https://github.com/Mercalli-Labs/mercalli-node/blob/main/verify_record.py),
+in our open-source node, checks that a record is included in a published
+statement using only public data. It depends on nothing else in our code, so
+you can read all of it first:
+
+```sh
+git clone https://github.com/Mercalli-Labs/mercalli-node
+cd mercalli-node
+uv run verify_record.py record-proof.json \
+  --public-key c802e1012614ca0b57ad248c3b118177b2de02922ab88427a46da169085ebe03
+```
+
+It recomputes the record's hash, fetches the day's statement and proofs from
+this repository or the second copy, and checks the host's signature, the
+Merkle inclusion proof, the RFC 3161 token (with `openssl`) and the
+OpenTimestamps proof against Bitcoin block headers. Anything it cannot check
+it reports as not checked, never as passed. A record proof
+(`record-proof.json`) is made from the ledger with
+`mercalli-node verify --record <seq> --chain <chain_id>`.
+
+## The statement
+
+A statement file is the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
+canonical JSON of:
+
+```json
+{
+  "format": "mercalli-anchor/1",
+  "public_key": "<host Ed25519 public key, hex>",
+  "signature": "<Ed25519 signature over the canonical JSON of statement, hex>",
+  "statement": {
+    "version": 1,
+    "chain_id": "host-a",
+    "day": "2026-12-21",
+    "kind": "daily",
+    "first_seq": 1001,
+    "last_seq": 2440,
+    "record_count": 1440,
+    "root": "<Merkle root, hex>",
+    "last_hash": "<record_hash of last_seq, hex>",
+    "previous_root": "<root of the previous daily statement, hex>",
+    "key_fingerprint": "<SHA-256 of public_key, hex>",
+    "tree": "rfc6962-sha256"
+  }
+}
+```
+
+A snap statement (`"kind": "snap"`) also has `created_at` and `reason`, and
+covers the records written since the latest daily statement.
+
+- **Which records.** A daily statement covers the records that follow the
+  previous daily statement, in sequence order, up to the last record observed
+  before the end of that UTC day. A record written after its day was anchored
+  goes into the next day's statement, so every record is in exactly one daily
+  statement and the sequence ranges never overlap or skip.
+- **The tree.** [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962) Merkle
+  tree with SHA-256: a leaf is `SHA-256(0x00 || record_hash)` and an inner
+  node is `SHA-256(0x01 || left || right)`, over the 32-byte record hashes in
+  sequence order. A day with no records has `record_count` 0 and the root
+  `SHA-256("")`.
+- **The chain of roots.** `previous_root` names the root of the previous
+  daily statement, so the daily roots form a chain from each host's first day.
+- **Record hashes.** Each record's `record_hash` is the SHA-256 of its RFC
+  8785 canonical JSON, excluding `record_hash` itself.
+
+The days before daily anchoring started were anchored one by one, in order,
+when it started. Their timestamps show when that was, not the day each one
+covers.
+
+## What comes next
+
+We plan to move to a [C2SP tlog-tiles](https://c2sp.org/tlog-tiles)
+transparency log with outside witnesses. Statements already published here
+will stay here.
