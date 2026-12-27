@@ -61,15 +61,20 @@ and is valid until 2041.
 
 ## Checking one record
 
-[`verify_record.py`](https://github.com/Mercalli-Labs/mercalli-node/blob/main/verify_record.py),
-in our open-source node, checks that a record is included in a published
-statement using only public data. It depends on nothing else in our code, so
-you can read all of it first:
+[`verify_record.py`](verify_record.py), in this repository, checks that a
+record is included in a published statement using only public data. It
+depends on nothing else of ours (only `cryptography`, `rfc8785` and the
+`openssl` command), so you can read all of it first. This copy is part of the
+signed history here, and its SHA-256 is in `verify_record.py.sha256`. The
+same file is in the open-source node repository,
+[mercalli-node](https://github.com/Mercalli-Labs/mercalli-node), where its
+tests are.
 
 ```sh
-git clone https://github.com/Mercalli-Labs/mercalli-node
-cd mercalli-node
-uv run verify_record.py record-proof.json \
+git clone https://github.com/Mercalli-Labs/roots
+cd roots
+shasum -a 256 -c verify_record.py.sha256
+uv run verify_record.py record-proof.json --from . \
   --public-key c802e1012614ca0b57ad248c3b118177b2de02922ab88427a46da169085ebe03
 ```
 
